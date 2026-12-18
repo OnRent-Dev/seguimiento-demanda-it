@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Actualiza el RAW incrustado en el HTML existente desde Jira Cloud.
+No publica si alguna consulta falla o queda incompleta.
+"""
+import base64
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent
+HTML = ROOT / 'index.html'
+URL = os.environ['JIRA_URL'].rstrip('/')
+EMAIL = os.environ['JIRA_EMAIL']
+TOKEN = os.environ['JIRA_API_TOKEN']
+AUTH = 'Basic ' + base64.b64encode(f'{EMAIL}:{TOKEN}'.encode()).decode()
+FIELDS = ['summary','issuetype','project','parent','status','priority','labels','created',
+          'statuscategorychangedate','description','duedate','issuelinks',
+          'customfield_10015','customfield_11001','customfield_11004',
+          'customfield_11005','customfield_11006','customfield_11007',
+          'customfield_11008','customfield_10998','customfield_10999']
+CUSTOM = {'customfield_10015':'Fecha de inicio', 'customfield_11001':'ID service desk',
+          'customfield_11004':'Tipo de solicitud','customfield_11005':'Departamento solicitante',
+          'customfield_11006':'Línea de negocio','customfield_11007':'Sociedad',
+          'customfield_11008':'Sistema existente','customfield_10998':'PO',
+          'customfield_10999':'Sistema existente (texto)'}
+PHASES = {'RN','RF1','RF2','AI - Análisis de impacto','PP - Plan de pruebas'}
+
+
+def request_json(path, payload):
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(URL + path, data=data, method='POST', headers={
+        'Authorization': AUTH, 'Accept':'application/json', 'Content-Type':'application/json'})
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=45) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 502, 503, 504) and attempt < 4:
+                delay = exc.headers.get('Retry-After', '')
+                time.sleep(min(60, int(delay) if delay.isdigit() else 2 ** attempt))
+                continue
+            raise RuntimeError(f'Jira HTTP {exc.code}: {exc.read(500).decode(errors="replace")}') from exc
+    raise RuntimeError('No se pudo consultar Jira')
+
+
+def search(jql):
+    issues, token, seen = [], None, set()
+    for _ in range(100):
+        body = {'jql':jql, 'fields':FIELDS, 'maxResults':100}
+        if token:
+            body['nextPageToken'] = token
+        page = request_json('/rest/api/3/search/jql', body)
+        if not isinstance(page.get('issues'), list):
+            raise RuntimeError('Respuesta de Jira sin issues')
+        issues.extend(page['issues'])
+        token = page.get('nextPageToken')
+        if page.get('isLast') is True or (not token and page.get('isLast') is not False):
+            return issues
+        if not token or token in seen:
+            raise RuntimeError('Paginacion incompleta de Jira')
+        seen.add(token)
+    raise RuntimeError('Demasiadas paginas de Jira')
+
+
+def chunks(items, size=50):
+    for i in range(0, len(items), size):
+        yield items[i:i+size]
+
+
+def by_keys(keys):
+    result = []
+    for group in chunks(sorted(set(keys))):
+        if group:
+            result += search('key in (' + ','.join(group) + ')')
+    got = {x['key'] for x in result}
+    missing = set(keys) - got
+    if missing:
+        raise RuntimeError('Incidencias vinculadas no accesibles: ' + ', '.join(sorted(missing)[:12]))
+    return result
+
+
+def convert(issue):
+    f = issue.get('fields') or {}
+    cf = {name: {'id': key, 'value': f.get(key)} for key, name in CUSTOM.items()}
+    f['customFields'] = cf
+    return {'id':issue.get('id'), 'key':issue['key'], 'fields':f}
+
+
+def main():
+    text = HTML.read_text(encoding='utf-8')
+    if not re.search(r'const RAW\s*=\s*\{', text) or "const SNAP = '" not in text:
+        raise RuntimeError('No se reconoce la estructura del HTML original')
+    gd = search('project = GD ORDER BY key ASC')
+    if not gd:
+        raise RuntimeError('No se han encontrado incidencias en GD; no se publica')
+    solicitudes = [x for x in gd if (x.get('fields',{}).get('issuetype') or {}).get('name') not in PHASES]
+    fases = [x for x in gd if (x.get('fields',{}).get('issuetype') or {}).get('name') in PHASES]
+    solicitud_keys = {x['key'] for x in solicitudes}
+    # Leer enlaces en GD. No se depende de la direccion inward/outward.
+    linked_keys = set()
+    for item in solicitudes:
+        for link in item.get('fields',{}).get('issuelinks') or []:
+            other = link.get('outwardIssue') or link.get('inwardIssue') or {}
+            key = other.get('key', '')
+            if key and not key.startswith('GD-'):
+                linked_keys.add(key)
+    ejecucion = by_keys(linked_keys)
+    # Las relaciones deben apuntar desde la ejecucion hacia la solicitud GD.
+    # La funcion existente del informe lee outwardIssue/inwardIssue sin depender del sentido.
+    for item in ejecucion:
+        f = item['fields']
+        f['issuelinks'] = [l for l in (f.get('issuelinks') or [])
+                           if ((l.get('outwardIssue') or l.get('inwardIssue') or {}).get('key') in solicitud_keys)]
+    parent_keys = [x['key'] for x in ejecucion if (x.get('fields',{}).get('issuetype') or {}).get('hierarchyLevel', 0) >= 1]
+    hijas = []
+    for group in chunks(parent_keys):
+        if group:
+            hijas.extend(search('parent in (' + ','.join(group) + ') ORDER BY key ASC'))
+    raw = {name:{'data':{'issues':[convert(x) for x in values], 'isLast':True}}
+           for name, values in [('solicitudes',solicitudes),('fases',fases),('ejecucion',ejecucion),('hijas',hijas)]}
+    # JSON seguro dentro de <script> (evita cierre accidental de etiqueta).
+    raw_json = json.dumps(raw, ensure_ascii=False, separators=(',',':')).replace('<','\\u003c')
+    new_text, n = re.subn(r'const RAW\s*=\s*\{.*?\};\s*</script>',
+                          lambda _: 'const RAW = ' + raw_json + ';</script>', text, count=1, flags=re.S)
+    if n != 1:
+        raise RuntimeError('No se ha podido sustituir RAW')
+    now = dt.datetime.now(dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=1)))
+    # Hora real de Madrid, con cambio horario automatico.
+    from zoneinfo import ZoneInfo
+    now = dt.datetime.now(ZoneInfo('Europe/Madrid'))
+    stamp = now.strftime('%Y-%m-%dT%H:%M:%S')
+    display = now.strftime('%d/%m/%Y a las %H:%M')
+    new_text, n = re.subn(r"const SNAP = '[^']*';", "const SNAP = '" + stamp + "';", new_text, count=1)
+    if n != 1:
+        raise RuntimeError('No se ha podido actualizar SNAP')
+    new_text = re.sub(r'Datos de Jira del \d{2}/\d{2}/\d{4} a las \d{2}:\d{2}',
+                      'Datos de Jira del ' + display, new_text)
+    new_text = re.sub(r'<title>.*?</title>', '<title>onrent® · Seguimiento de la demanda IT · ' + display + '</title>', new_text, count=1)
+    if len(solicitudes) == 0:
+        raise RuntimeError('Extraccion vacia')
+    HTML.write_text(new_text, encoding='utf-8')
+    print(f'Actualizado: {len(solicitudes)} solicitudes, {len(fases)} fases, '
+          f'{len(ejecucion)} elementos vinculados, {len(hijas)} hijas; {display}')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(f'ERROR: {e}', file=sys.stderr)
+        sys.exit(1)

@@ -24,12 +24,12 @@ FIELDS = ['summary','issuetype','project','parent','status','priority','labels',
           'statuscategorychangedate','description','duedate','issuelinks',
           'customfield_10015','customfield_11001','customfield_11004',
           'customfield_11005','customfield_11006','customfield_11007',
-          'customfield_11008','customfield_10998','customfield_10999']
+          'customfield_11008','customfield_10998']
 CUSTOM = {'customfield_10015':'Fecha de inicio', 'customfield_11001':'ID service desk',
           'customfield_11004':'Tipo de solicitud','customfield_11005':'Departamento solicitante',
           'customfield_11006':'Línea de negocio','customfield_11007':'Sociedad',
           'customfield_11008':'Sistema existente','customfield_10998':'PO',
-          'customfield_10999':'Sistema existente (texto)'}
+          }
 PHASES = {'RN','RF1','RF2','AI - Análisis de impacto','PP - Plan de pruebas'}
 
 
@@ -86,8 +86,11 @@ def by_keys(keys):
     return result
 
 
-def convert(issue):
+def convert(issue, keep_description=False):
     f = issue.get('fields') or {}
+    if not keep_description:
+        # El informe solo muestra la descripcion de las Solicitudes: no se publica el resto.
+        f.pop('description', None)
     cf = {name: {'id': key, 'value': f.get(key)} for key, name in CUSTOM.items()}
     f['customFields'] = cf
     return {'id':issue.get('id'), 'key':issue['key'], 'fields':f}
@@ -123,7 +126,7 @@ def main():
     for group in chunks(parent_keys):
         if group:
             hijas.extend(search('parent in (' + ','.join(group) + ') ORDER BY key ASC'))
-    raw = {name:{'data':{'issues':[convert(x) for x in values], 'isLast':True}}
+    raw = {name:{'data':{'issues':[convert(x, name == 'solicitudes') for x in values], 'isLast':True}}
            for name, values in [('solicitudes',solicitudes),('fases',fases),('ejecucion',ejecucion),('hijas',hijas)]}
     # JSON seguro dentro de <script> (evita cierre accidental de etiqueta).
     raw_json = json.dumps(raw, ensure_ascii=False, separators=(',',':')).replace('<','\\u003c')

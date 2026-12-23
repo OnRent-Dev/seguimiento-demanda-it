@@ -196,6 +196,25 @@ details summary{cursor:pointer;color:var(--color-fg-muted)}
 .on-chip[aria-pressed="true"]{background:#36ad2d;border-color:#36ad2d;color:#ffffff;font-weight:700}
 .on-tk{font-weight:600;font-size:13px;white-space:nowrap}
 .on-ficha-t{font-family:var(--on-display);font-weight:800;font-size:22px;line-height:1.25;margin:4px 0 8px}
+.on-fsub{margin:0;font-size:12px;color:var(--color-fg-muted)}
+.on-gantt{border:1px solid var(--color-border-line);border-radius:12px;padding:10px 14px}
+.on-g-row{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;height:36px}
+.on-g-head{height:22px}
+.on-g-lab{font-size:13px;color:var(--color-fg-muted)}
+.on-g-tr{position:relative;height:100%}
+.on-g-mes{position:absolute;top:2px;font-size:12px;color:var(--color-fg-muted);margin-left:3px}
+.on-g-body{position:relative}
+.on-g-grid{position:absolute;left:110px;right:0;top:0;bottom:0;pointer-events:none}
+.on-g-vl{position:absolute;top:0;bottom:0;border-left:1px solid var(--color-border-line)}
+.on-g-hoy{position:absolute;top:-6px;bottom:0;border-left:2px dashed #c8372d}
+.on-g-hoyt{position:absolute;top:-6px;margin-left:5px;font-size:12px;font-weight:700;color:#c8372d;white-space:nowrap}
+.on-g-bar{position:absolute;top:9px;height:18px;border-radius:5px;font-size:12px;line-height:18px;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+.on-g-esp{background:#d9dcdb;color:#444}
+.on-g-trab{background:#36ad2d;color:#fff;font-weight:600}
+.on-g-dia{position:absolute;top:11px;width:13px;height:13px;transform:translateX(-6.5px) rotate(45deg);border-radius:2px}
+.on-g-sol{background:#6b7573}.on-g-ini{background:#1e2722}.on-g-fin{background:#00827a}
+.on-g-txt{position:absolute;top:10px;font-size:12px;color:var(--color-fg-muted);white-space:nowrap}
+.on-g-nota{margin:6px 0 0}
 .on-fsec{margin:22px 0 8px;font-size:13px;font-weight:700;color:var(--on-green)}
 .on-fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
 .on-fv{border:1px solid var(--color-border-line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
@@ -676,31 +695,36 @@ window.onTimeline = (s, rows) => {
   pts.forEach(([n, d]) => { const c = el('circle', {cx: x(d), cy: H / 2, r: 4.5, fill: col[n], stroke: '#fff', 'stroke-width': 1.5}); const t = document.createElementNS(NS, 'title'); t.textContent = n + ': ' + fmt(d); c.append(t); });
   const w = document.createElement('div'); w.className = 'on-tl'; w.title = pts.map((p) => p[0] + ': ' + fmt(p[1])).join('\n'); w.append(svg); return w;
 };
-window.onTimelineGrande = (s) => {
-  const NS = 'http://www.w3.org/2000/svg'; const W = 960, H = 96, P = 24, Y = 44;
+window.onGantt = (s) => {
   const hoyD = onNow(); const a = new Date(hoyD.getFullYear(), hoyD.getMonth() - 3, 1).getTime(); const b = new Date(hoyD.getFullYear(), hoyD.getMonth() + 7, 1).getTime(); const hoy = hoyD.getTime();
-  const xr = (t) => P + (t - a) / (b - a) * (W - 2 * P); const cl = (t) => Math.max(a, Math.min(b, t)); const x = (d) => xr(cl(Date.parse(d)));
-  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.setAttribute('class', 'on-ftl'); svg.setAttribute('role', 'img');
-  const el = (n, at, txt) => { const e = document.createElementNS(NS, n); Object.entries(at).forEach(([k, v]) => e.setAttribute(k, v)); if (txt != null) e.textContent = txt; svg.append(e); return e; };
+  const pct = (t) => Math.max(0, Math.min(100, (t - a) / (b - a) * 100)); const T = (d) => d ? Date.parse(d) : null; const dd = (x, y) => Math.round((y - x) / 864e5);
+  const fmt = (d) => onFmt(d) || d; const fuera = (t) => t < a ? 'antes' : (t > b ? 'despues' : '');
+  const iso = (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const box = document.createElement('div'); box.className = 'on-gantt';
+  const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+  const sol = s.solicitada, ini = s.inicio, fin = s.fin_neg;
+  if (!sol && !ini && !fin) { box.append(mk('p', 'on-msg', 'Sin fechas de solicitud, inicio ni fin en Jira.')); return box; }
   const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-  for (let m = 0; m <= 10; m++) { const d = new Date(hoyD.getFullYear(), hoyD.getMonth() - 3 + m, 1); const xx = xr(d.getTime()); el('line', {x1: xx, x2: xx, y1: 14, y2: H - 30, stroke: 'var(--color-border-line)', 'stroke-width': 1}); if (m < 10) el('text', {x: xx + 4, y: 11, 'font-size': 11, fill: 'var(--color-fg-muted)'}, MES[d.getMonth()] + (d.getMonth() === 0 ? ' ' + String(d.getFullYear()).slice(2) : '')); }
-  el('line', {x1: P, x2: W - P, y1: Y, y2: Y, stroke: 'var(--color-border-line)', 'stroke-width': 3});
-  if (s.solicitada && s.inicio) el('line', {x1: x(s.solicitada), x2: x(s.inicio), y1: Y, y2: Y, stroke: '#9cacac', 'stroke-width': 8, 'stroke-linecap': 'round'});
-  if (s.inicio && s.fin_neg) el('line', {x1: x(s.inicio), x2: x(s.fin_neg), y1: Y, y2: Y, stroke: '#36ad2d', 'stroke-width': 12, 'stroke-linecap': 'round'});
-  const xh = xr(hoy); el('line', {x1: xh, x2: xh, y1: 16, y2: H - 30, stroke: '#c8372d', 'stroke-width': 2, 'stroke-dasharray': '4 3'}); el('text', {x: xh + 4, y: 26, 'font-size': 11, fill: '#c8372d', 'font-weight': 700}, 'Hoy');
-  const pts = [['Solicitud', s.solicitada, '#6b7573'], ['Inicio', s.inicio, '#1e2722'], ['Fin', s.fin_neg, '#00827a']];
-  const usados = [];
-  pts.forEach(([n, d, col]) => {
-    if (!d) return; const t = Date.parse(d); const fuera = t < a ? '◀ ' : (t > b ? '' : ''); const fuera2 = t > b ? ' ▶' : '';
-    const xx = x(d); el('circle', {cx: xx, cy: Y, r: 7, fill: col, stroke: '#fff', 'stroke-width': 2});
-    let ty = H - 14; if (usados.some((u) => Math.abs(u - xx) < 90)) ty = H - 1; usados.push(xx);
-    el('text', {x: Math.max(P, Math.min(W - P, xx)), y: ty, 'font-size': 12, 'text-anchor': xx < 80 ? 'start' : (xx > W - 80 ? 'end' : 'middle'), fill: col, 'font-weight': 700}, fuera + n + ' ' + (onFmt(d) || d) + fuera2);
-  });
-  const w = document.createElement('div'); w.className = 'on-ftl-w';
-  const faltan = pts.filter((p) => !p[1]).map((p) => p[0].toLowerCase());
-  w.append(svg);
-  if (faltan.length) { const m = document.createElement('p'); m.className = 'on-msg'; m.textContent = 'Sin fecha de ' + faltan.join(', ').replace(/, ([^,]*)$/, ' ni $1') + ' en Jira.'; w.append(m); }
-  return w;
+  const head = mk('div', 'on-g-row on-g-head'); head.append(mk('span')); const ht = mk('div', 'on-g-tr');
+  const grid = mk('div', 'on-g-grid');
+  for (let m = 0; m < 10; m++) { const d = new Date(hoyD.getFullYear(), hoyD.getMonth() - 3 + m, 1); const p = pct(d.getTime()); const l = mk('span', 'on-g-mes', MES[d.getMonth()] + (d.getMonth() === 0 ? ' ' + String(d.getFullYear()).slice(2) : '')); l.style.left = p + '%'; ht.append(l); if (m) { const v = mk('div', 'on-g-vl'); v.style.left = p + '%'; grid.append(v); } }
+  head.append(ht); box.append(head);
+  const hl = mk('div', 'on-g-hoy'); hl.style.left = pct(hoy) + '%'; const hlt = mk('span', 'on-g-hoyt', 'Hoy ' + fmt(iso(hoy))); hlt.style.left = pct(hoy) + '%'; grid.append(hl, hlt);
+  const body = mk('div', 'on-g-body'); body.append(grid);
+  const fila = (lab, fill) => { const r = mk('div', 'on-g-row'); r.append(mk('span', 'on-g-lab', lab)); const tr = mk('div', 'on-g-tr'); fill(tr); r.append(tr); body.append(r); };
+  const hito = (tr, d, cls, txt) => { const t = T(d); const p = pct(t); const di = mk('div', 'on-g-dia ' + cls); di.style.left = p + '%'; di.title = txt; const f = fuera(t); const lb = mk('span', 'on-g-txt', (f === 'antes' ? '◀ ' : '') + txt + (f === 'despues' ? ' ▶' : '')); if (p > 70) { lb.style.right = (100 - p) + '%'; lb.style.marginRight = '12px'; } else { lb.style.left = p + '%'; lb.style.marginLeft = '12px'; } tr.append(di, lb); };
+  const barra = (tr, x, y, cls, txt) => { const p1 = pct(T(x)), p2 = pct(T(y)); const br = mk('div', 'on-g-bar ' + cls, txt); br.style.left = p1 + '%'; br.style.width = Math.max(0.8, p2 - p1) + '%'; br.title = fmt(x) + ' → ' + fmt(y) + (txt ? ' · ' + txt : ''); tr.append(br); };
+  const acabada = s.estado === 'Finalizado' || s.estado === 'No aplica';
+  if (sol) fila('Solicitud', (tr) => hito(tr, sol, 'on-g-sol', fmt(sol)));
+  if (sol && ini) fila('Espera', (tr) => barra(tr, sol, ini, 'on-g-esp', dd(T(sol), T(ini)) + ' días'));
+  else if (sol && !acabada) fila('Espera', (tr) => barra(tr, sol, iso(hoy), 'on-g-esp', dd(T(sol), hoy) + ' días sin iniciar'));
+  if (ini && fin) fila('Trabajo', (tr) => barra(tr, ini, fin, 'on-g-trab', fmt(ini) + ' → ' + fmt(fin)));
+  else if (ini) fila('Trabajo', (tr) => hito(tr, ini, 'on-g-ini', 'Inicio ' + fmt(ini)));
+  if (fin) { const r = dd(hoy, T(fin)); fila('Fin negocio', (tr) => hito(tr, fin, 'on-g-fin', fmt(fin) + (acabada ? '' : (r >= 0 ? ' · faltan ' + r + ' días' : ' · ' + (-r) + ' días de retraso')))); }
+  box.append(body);
+  const faltan = [['solicitud', sol], ['inicio', ini], ['fin', fin]].filter((p) => !p[1]).map((p) => p[0]);
+  if (faltan.length) box.append(mk('p', 'on-msg on-g-nota', 'Sin fecha de ' + faltan.join(', ').replace(/, ([^,]*)$/, ' ni $1') + ' en Jira.'));
+  return box;
 };
 window.onFaseCell = (s) => {
   const w = document.createElement('div'); w.className = 'on-fase';
@@ -1041,46 +1065,22 @@ dash.draw('ficha', (el) => {
   const head = div('on-ficha-h');
   const tl = document.createElement('div'); tl.append((s.ticket ? s.ticket + ' · ' : '') + s.resumen);
   const pill = document.createElement('span'); pill.className = 'on-pill ' + onSitClass(s.situacion); pill.textContent = s.situacion; head.append(tl);
-  head.querySelector('div').className = 'on-ficha-t';
-  const sec = (t) => { const p = document.createElement('p'); p.className = 'on-k on-fsec'; p.textContent = t; el.append(p); };
+  head.replaceChildren(); const hd = div(); const sub = document.createElement('p'); sub.className = 'on-fsub'; sub.textContent = 'Ticket ' + (s.ticket || '—');
+  const tt = document.createElement('p'); tt.className = 'on-ficha-t'; tt.textContent = s.resumen; hd.append(sub, tt); head.append(hd);
+  const sec = (t, parent) => { const p = document.createElement('p'); p.className = 'on-k on-fsec'; p.textContent = t; (parent || el).append(p); };
   el.append(head);
-  // Datos clave
-  const g = div('on-fgrid');
-  const dato = (lab, val, cls) => { const d = div('on-fv' + (cls ? ' ' + cls : '')); const l = document.createElement('span'); l.textContent = lab; const v = document.createElement('b'); if (val instanceof Node) v.append(val); else v.textContent = val || '—'; d.append(l, v); g.append(d); };
-  const esp = document.createElement('span'); esp.className = 'on-estado ' + ({'Finalizado': 'on-ok', 'En curso': 'on-warn', 'En aprobación': 'on-warn', 'Detenido': 'on-bad', 'Bloqueado': 'on-bad'}[s.estado] || 'on-mut'); esp.textContent = s.estado || '—';
-  dato('Prioridad', s.orden_prio == null ? '—' : String(s.orden_prio), 'on-fv-prio'); dato('Tipo de solicitud', s.tipo); dato('Estado de la Solicitud', esp);
-  dato('Fase actual', ['RN', 'RF1', 'RF2', 'AI', 'DD', 'PP'].indexOf(s.fase) >= 0 ? s.fase + ' · ' + (s.estado_fase || '') : s.fase);
-  dato('PO', s.rpn); dato('Jefe de proyecto', s.jp); dato('Sociedad', s.empresa); dato('Departamento', s.area_txt); dato('Línea de negocio', s.linea); dato('Sistema', s.sistema);
-  el.append(g);
-  // Situación
-  sec('Situación');
-  const sit = div('on-fsit');
-  const caja = (t, v, cls) => { const b = div('on-fbox' + (cls ? ' ' + cls : '')); const l = document.createElement('span'); l.textContent = t; const p = document.createElement('p'); p.textContent = v || 'Sin información.'; if (!v) p.className = 'on-muted'; b.append(l, p); sit.append(b); };
-  caja('Pendiente', s.pend_txt || (s.estado === 'Finalizado' ? 'Sin pendientes.' : ''), s.estado === 'Detenido' || s.estado === 'Bloqueado' ? 'on-fbox-bad' : '');
-  caja('Comentarios', s.comentario);
-  el.append(sit);
-  // Línea de tiempo
-  sec('Línea de tiempo');
-  el.append(window.onTimelineGrande(s));
-  // Recorrido por las fases
-  sec('Recorrido por las fases');
-  const rec = div('on-frec'); const fasesS = (F.status === 'ok' ? F.data : []).filter((f) => f.solicitud === key);
-  const rr = (s.recorrido || 'x,x,x,x,x,x').split(',');
-  ['RN', 'RF1', 'RF2', 'AI', 'DD', 'PP'].forEach((n, i) => {
-    const f = fasesS.find((x) => x.fase === n); const st = rr[i];
-    const b = div('on-fph ' + (st === 'd' ? 'f-done' : st === 'c' ? 'f-cur' : st === 'x' ? 'f-na' : ''));
-    const h = document.createElement('b'); h.textContent = n; const nm = document.createElement('span'); nm.className = 'on-fph-n'; nm.textContent = ON_PASOS_NOM[n];
-    const es = document.createElement('span'); es.className = 'on-fph-s'; es.textContent = !f ? 'Sin crear' : f.estado;
-    const fe = document.createElement('span'); fe.className = 'on-fph-d'; fe.textContent = f && (f.inicio || f.fin) ? (onFmt(f.inicio) || '¿?') + ' – ' + (onFmt(f.fin) || '¿?') : '';
-    b.append(h, nm, es, fe); rec.append(b);
-  });
-  el.append(rec);
-  // Descripción
   sec('Descripción de la petición');
   const dB = document.createElement('p'); dB.className = 'on-desc'; dB.textContent = s.descripcion || 'Sin descripción en Jira.';
   if (!s.descripcion) dB.style.color = 'var(--color-fg-muted)';
   el.append(dB);
-
+  const sit = div('on-fsit');
+  const caja = (t, v, cls) => { const col = div(); sec(t, col); const b = div('on-fbox' + (cls ? ' ' + cls : '')); const p = document.createElement('p'); p.textContent = v || 'Sin información.'; if (!v) p.className = 'on-muted'; b.append(p); col.append(b); sit.append(col); };
+  const det = s.estado === 'Detenido' || s.estado === 'Bloqueado';
+  caja('Situación', s.pend_txt || (s.estado === 'Finalizado' || s.estado === 'No aplica' ? 'Sin pendientes.' : ''), det ? 'on-fbox-bad' : '');
+  caja('Comentarios', s.comentario);
+  el.append(sit);
+  sec('Línea de tiempo');
+  el.append(window.onGantt(s));
 });
 </script>
 <script>if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => dash._render()); else dash._render();</script>

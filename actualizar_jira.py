@@ -25,17 +25,24 @@ FIELDS = ['summary','issuetype','project','parent','status','priority','labels',
           'customfield_10015','customfield_11001','customfield_11004',
           'customfield_11005','customfield_11006','customfield_11007',
           'customfield_11008','customfield_10998']
-CUSTOM = {'customfield_10015':'Fecha de inicio', 'customfield_11001':'ID service desk',
+CUSTOM = {'customfield_10015':'Fecha de inicio', 'customfield_11001':'Ticket',
           'customfield_11004':'Tipo de solicitud','customfield_11005':'Departamento solicitante',
           'customfield_11006':'Línea de negocio','customfield_11007':'Sociedad',
-          'customfield_11008':'Sistema existente','customfield_10998':'PO',
+          'customfield_11008':'Sistema','customfield_10998':'PO',
           }
-PHASES = {'RN','RF1','RF2','AI - Análisis de impacto','PP - Plan de pruebas'}
+PHASE_RE = re.compile(r'^(RN|RF1|RF2|AI|DD|PP)\b|an[aá]lisis de impacto|desarrollo|plan de pruebas', re.I)
+# Campos que se buscan por su nombre en Jira (no hace falta conocer su identificador).
+EXTRA_FIELDS = ['Prioridad', 'Pendiente', 'Fecha de solicitud', 'Jefe de Proyecto', 'Fecha Fin', 'Resumen estado']
+USER_FIELDS = set()
 
 
-def request_json(path, payload):
-    data = json.dumps(payload).encode()
-    req = urllib.request.Request(URL + path, data=data, method='POST', headers={
+def is_phase(issue):
+    return bool(PHASE_RE.search(((issue.get('fields') or {}).get('issuetype') or {}).get('name') or ''))
+
+
+def request_json(path, payload=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(URL + path, data=data, method='POST' if payload is not None else 'GET', headers={
         'Authorization': AUTH, 'Accept':'application/json', 'Content-Type':'application/json'})
     for attempt in range(5):
         try:
@@ -69,6 +76,25 @@ def search(jql):
     raise RuntimeError('Demasiadas paginas de Jira')
 
 
+def resolve_extra_fields():
+    """Añade a la consulta los campos de EXTRA_FIELDS que existan en Jira. Si no se pueden leer, sigue sin ellos."""
+    try:
+        fields = request_json('/rest/api/3/field')
+    except Exception as exc:
+        print(f'Aviso: no se han podido leer los campos de Jira ({exc}); se continúa sin los campos nuevos')
+        return
+    wanted = {n.lower(): n for n in EXTRA_FIELDS}
+    for fld in fields:
+        name = (fld.get('name') or '').strip()
+        if fld.get('custom') and name.lower() in wanted and fld['id'] not in CUSTOM:
+            CUSTOM[fld['id']] = wanted.pop(name.lower())
+            FIELDS.append(fld['id'])
+            if (fld.get('schema') or {}).get('type') == 'user' or (fld.get('schema') or {}).get('items') == 'user':
+                USER_FIELDS.add(fld['id'])
+    if wanted:
+        print('Aviso: campos no encontrados en Jira: ' + ', '.join(wanted.values()))
+
+
 def chunks(items, size=50):
     for i in range(0, len(items), size):
         yield items[i:i+size]
@@ -91,6 +117,13 @@ def convert(issue, keep_description=False):
     if not keep_description:
         # El informe solo muestra la descripcion de las Solicitudes: no se publica el resto.
         f.pop('description', None)
+    for key in USER_FIELDS:
+        # De las personas solo se publica el nombre visible.
+        v = f.get(key)
+        if isinstance(v, list):
+            f[key] = [{'displayName': u.get('displayName')} for u in v if isinstance(u, dict)]
+        elif isinstance(v, dict):
+            f[key] = {'displayName': v.get('displayName')}
     cf = {name: {'id': key, 'value': f.get(key)} for key, name in CUSTOM.items()}
     f['customFields'] = cf
     return {'id':issue.get('id'), 'key':issue['key'], 'fields':f}
@@ -100,12 +133,17 @@ def main():
     text = HTML.read_text(encoding='utf-8')
     if not re.search(r'const RAW\s*=\s*\{', text) or "const SNAP = '" not in text:
         raise RuntimeError('No se reconoce la estructura del HTML original')
+    resolve_extra_fields()
     gd = search('project = GD ORDER BY key ASC')
     if not gd:
         raise RuntimeError('No se han encontrado incidencias en GD; no se publica')
-    solicitudes = [x for x in gd if (x.get('fields',{}).get('issuetype') or {}).get('name') not in PHASES]
-    fases = [x for x in gd if (x.get('fields',{}).get('issuetype') or {}).get('name') in PHASES]
+    # El tablero solo muestra Proyectos y Evolutivos: las Incidencias/Peticiones no se publican.
+    def es_incidencia(x):
+        return 'incidencia' in (((x.get('fields') or {}).get('customfield_11004') or {}).get('value') or '').lower()
+    solicitudes = [x for x in gd if not is_phase(x) and not es_incidencia(x)]
+    fases = [x for x in gd if is_phase(x)]
     solicitud_keys = {x['key'] for x in solicitudes}
+    fases = [x for x in fases if ((x.get('fields') or {}).get('parent') or {}).get('key') in solicitud_keys]
     # Leer enlaces en GD. No se depende de la direccion inward/outward.
     linked_keys = set()
     for item in solicitudes:
@@ -145,7 +183,7 @@ def main():
         raise RuntimeError('No se ha podido actualizar SNAP')
     new_text = re.sub(r'Datos de Jira del \d{2}/\d{2}/\d{4} a las \d{2}:\d{2}',
                       'Datos de Jira del ' + display, new_text)
-    new_text = re.sub(r'<title>.*?</title>', '<title>onrent® · Seguimiento de la demanda IT · ' + display + '</title>', new_text, count=1)
+    new_text = re.sub(r'<title>.*?</title>', '<title>onrent® · Gestión de la Demanda Tecnológica · ' + display + '</title>', new_text, count=1)
     if len(solicitudes) == 0:
         raise RuntimeError('Extraccion vacia')
     HTML.write_text(new_text, encoding='utf-8')

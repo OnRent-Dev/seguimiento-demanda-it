@@ -4,7 +4,7 @@ on:
   schedule:
     # Cada 30 minutos, en minutos poco concurridos. GitHub puede retrasar o saltar
     # ejecuciones programadas en horas de carga; para actualizar al momento, usar Run workflow.
-    - cron: '17,47 * * * *'
+    - cron: '17 */4 * * *'
 permissions:
   contents: write
 concurrency:

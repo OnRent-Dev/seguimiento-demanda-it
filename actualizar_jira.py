@@ -31,9 +31,17 @@ CUSTOM = {'customfield_10015':'Fecha de inicio', 'customfield_11001':'Ticket',
           'customfield_11008':'Sistema','customfield_10998':'PO',
           }
 PHASE_RE = re.compile(r'^(RN|RF1|RF2|AI|DD|PP)\b|an[aá]lisis de impacto|desarrollo|plan de pruebas', re.I)
-# Campos que se buscan por su nombre en Jira (no hace falta conocer su identificador).
-EXTRA_FIELDS = ['Prioridad', 'Pendiente', 'Fecha de solicitud', 'Jefe de Proyecto', 'Fecha Fin', 'Resumen estado']
-USER_FIELDS = set()
+# Campos de Gestión Demanda con identificador fijo. No se buscan por nombre porque en Jira
+# hay campos de otros espacios con el mismo nombre (por ejemplo, otro «Fecha Fin»).
+EXTRA_FIELDS = {
+    'customfield_11049': 'Prioridad',
+    'customfield_11050': 'Fecha de solicitud',
+    'customfield_11051': 'Fecha Fin',
+    'customfield_11052': 'Jefe de Proyecto',
+    'customfield_11054': 'Pendiente',
+    'customfield_11055': 'Resumen estado',
+}
+USER_FIELDS = {'customfield_11052'}
 
 
 def is_phase(issue):
@@ -77,22 +85,11 @@ def search(jql):
 
 
 def resolve_extra_fields():
-    """Añade a la consulta los campos de EXTRA_FIELDS que existan en Jira. Si no se pueden leer, sigue sin ellos."""
-    try:
-        fields = request_json('/rest/api/3/field')
-    except Exception as exc:
-        print(f'Aviso: no se han podido leer los campos de Jira ({exc}); se continúa sin los campos nuevos')
-        return
-    wanted = {n.lower(): n for n in EXTRA_FIELDS}
-    for fld in fields:
-        name = (fld.get('name') or '').strip()
-        if fld.get('custom') and name.lower() in wanted and fld['id'] not in CUSTOM:
-            CUSTOM[fld['id']] = wanted.pop(name.lower())
-            FIELDS.append(fld['id'])
-            if (fld.get('schema') or {}).get('type') == 'user' or (fld.get('schema') or {}).get('items') == 'user':
-                USER_FIELDS.add(fld['id'])
-    if wanted:
-        print('Aviso: campos no encontrados en Jira: ' + ', '.join(wanted.values()))
+    """Añade a la consulta los campos de EXTRA_FIELDS."""
+    for fid, name in EXTRA_FIELDS.items():
+        if fid not in CUSTOM:
+            CUSTOM[fid] = name
+            FIELDS.append(fid)
 
 
 def chunks(items, size=50):

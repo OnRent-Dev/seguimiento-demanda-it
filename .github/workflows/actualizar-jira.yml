@@ -2,7 +2,7 @@ name: Actualizar informe desde Jira
 on:
   workflow_dispatch:
   schedule:
-    # Cada 30 minutos, en minutos poco concurridos. GitHub puede retrasar o saltar
+    # Cada hora, en el minuto 17. GitHub puede retrasar o saltar
     # ejecuciones programadas en horas de carga; para actualizar al momento, usar Run workflow.
     - cron: '17 * * * *'
 permissions:
@@ -13,6 +13,7 @@ concurrency:
 jobs:
   actualizar:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
